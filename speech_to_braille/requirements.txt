@@ -1,0 +1,16 @@
+streamlit
+numpy
+pandas
+plotly
+SpeechRecognition
+transformers
+torch
+torchaudio
+vosk
+soundfile
+pydub
+faster-whisper
+sounddevice
+jiwer
+psutil
+pocketsphinx
