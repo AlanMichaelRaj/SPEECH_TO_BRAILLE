@@ -64,14 +64,15 @@ st.markdown("""
 
 from braille_converter import BrailleConverter
 from hybrid_engine import HybridEngine
-from models import WhisperModel, Wav2VecModel, DistilWhisperModel, GoogleModel, HubertModel, SpeechT5Model, VoskModel, SileroModel, CoquiModel
+from models import WhisperModel, Wav2VecModel, Wav2VecRobustModel, DistilWhisperModel, GoogleModel, HubertModel, SpeechT5Model, VoskModel, SileroModel, CoquiModel
 
 # Force reload to clear cache
 @st.cache_resource
 def load_components():
     return {
         "Whisper": WhisperModel(),
-        "Wav2Vec": Wav2VecModel(),
+        "Wav2Vec (High-Acc)": Wav2VecModel(),
+        "Wav2Vec (Robust)": Wav2VecRobustModel(),
         "Distil-Whisper": DistilWhisperModel(),
         "Google": GoogleModel(),
         "HuBERT": HubertModel(),
@@ -90,8 +91,31 @@ page = st.sidebar.radio("Go to", ["🏠 Home Page", "🤖 Hybrid Model Studio"])
 
 def read_audio(upload_file):
     try:
+        upload_file.seek(0)
+        # Try soundfile first (supports wav, flac, ogg and newer mp3)
         data, samplerate = sf.read(io.BytesIO(upload_file.read()))
-        # Convert to mono if stereo
+    except Exception:
+        try:
+            # Fallback to pydub for robust MP3/alternative format support
+            from pydub import AudioSegment
+            upload_file.seek(0)
+            audio = AudioSegment.from_file(io.BytesIO(upload_file.read()))
+            samplerate = audio.frame_rate
+            # Normalize to float32
+            data = np.array(audio.get_array_of_samples()).astype(np.float32)
+            if audio.sample_width == 2:
+                data /= 32768.0
+            elif audio.sample_width == 1:
+                data = (data - 128.0) / 128.0
+            
+            if audio.channels > 1:
+                data = data.reshape((-1, audio.channels)).mean(axis=1)
+        except Exception as e:
+            st.error(f"Error reading audio file: {e}. Please ensure ffmpeg is installed for MP3 support.")
+            return None, None
+            
+    try:
+        # Convert to mono if stereo (already handled in fallback but good for sf path)
         if len(data.shape) > 1:
             data = data.mean(axis=1)
         
@@ -109,7 +133,7 @@ def read_audio(upload_file):
             
         return data, samplerate
     except Exception as e:
-        st.error(f"Error reading audio: {e}")
+        st.error(f"Error processing audio: {e}")
         return None, None
 
 def render_radarchart(metrics):
@@ -147,7 +171,7 @@ if page == "🏠 Home Page":
         st.subheader("🎤 Input Audio")
         # Support both file upload and new experimental audio input
         audio_value = st.audio_input("Record Live Audio")
-        audio_file = st.file_uploader("Or Upload Audio File", type=['wav', 'mp3', 'ogg'])
+        audio_file = st.file_uploader("Or Upload Audio File", type=['wav', 'mp3', 'ogg', 'flac'])
         
         target_audio = audio_value if audio_value else audio_file
     
@@ -182,11 +206,11 @@ elif page == "🤖 Hybrid Model Studio":
     
     with col_a: model_A_name = st.selectbox("Select Model A", models_list, index=0)
     with col_b: model_B_name = st.selectbox("Select Model B", models_list, index=1)
-    with col_strat: strategy = st.selectbox("Hybrid Strategy", ["Majority Voting", "Confidence Selection", "Rule-Based Fusion"])
+    with col_strat: strategy = st.selectbox("Hybrid Strategy", ["Majority Voting", "Confidence Selection", "Rule-Based Fusion", "Sequential Error Correction"])
     
     st.subheader("Input Audio")
     audio_value = st.audio_input("Record Audio for Evaluation")
-    audio_file = st.file_uploader("Or Upload File to Benchmark", type=['wav'])
+    audio_file = st.file_uploader("Or Upload File to Benchmark", type=['wav', 'mp3', 'ogg', 'flac'])
     target_audio = audio_value if audio_value else audio_file
 
     st.subheader("Reference Text (Ground Truth)")
