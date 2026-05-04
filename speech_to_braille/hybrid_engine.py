@@ -103,10 +103,10 @@ class HybridEngine:
         n_agreed = 0
 
         if strategy == "Majority Voting":
-            # OPTIMIZED: Prioritize linguistic structure and prevent error accumulation.
+            # MULTI-EXPERT FUSION: Alignment -> Formatting Competition -> Conflict Resolution -> Boost
             for tag, wa, wb in aligned:
                 if tag == 'match':
-                    # Even if they match (ignoring punc), pick the one with better formatting
+                    # Formatting Competition: Pick the one with better punctuation/casing
                     def get_punc_score(w):
                         s = 0
                         if any(c in w for c in ".!?,"): s += 2
@@ -119,7 +119,7 @@ class HybridEngine:
                         hybrid_words.append(wb)
                     n_agreed += 1
                 elif tag == 'mismatch':
-                    # 1. Grammar/Function Word Priority
+                    # Conflict Resolution: Linguistic Heuristic Check
                     grammar_words = {"the", "a", "an", "is", "are", "was", "were", "of", "to", "in", "on", "at", "for"}
                     wa_clean = wa.lower().strip(".,!?")
                     wb_clean = wb.lower().strip(".,!?")
@@ -129,30 +129,28 @@ class HybridEngine:
                     elif wb_clean in grammar_words and wa_clean not in grammar_words:
                         hybrid_words.append(wb)
                     else:
-                        # 2. Punctuation & Case Priority (New: Wav2Vec now has punc)
+                        # Punctuation & Case Priority
                         p_a, p_b = any(c in wa for c in ".!?,"), any(c in wb for c in ".!?,")
                         if p_a and not p_b:
                             hybrid_words.append(wa)
                         elif p_b and not p_a:
                             hybrid_words.append(wb)
                         else:
-                            # 3. Linguistic Score Tie-breaker
+                            # Linguistic Score Tie-breaker
                             s_a, s_b = self._linguistic_score(wa), self._linguistic_score(wb)
-                            if s_a > s_b + 2:
+                            if s_a > s_b + 1:
                                 hybrid_words.append(wa)
-                            elif s_b > s_a + 2:
+                            elif s_b > s_a + 1:
                                 hybrid_words.append(wb)
                             else:
+                                # Final fallback to confidence
                                 hybrid_words.append(wa if conf_a >= conf_b else wb)
                 
                 elif tag == 'only_a' or tag == 'only_b':
-                    # ULTRA-STRICT: Drop solo words unless extremely high quality
-                    # This prevents the "Hybrid" WER from being worse than individual models
+                    # Include solo words if they pass quality threshold
                     w_solo = wa or wb
                     s_conf = conf_a if wa else conf_b
-                    l_score = self._linguistic_score(w_solo)
-                    # Threshold raised from 0.9/5 to 0.95/7
-                    if s_conf > 0.95 and l_score >= 7: 
+                    if s_conf > 0.85 and self._linguistic_score(w_solo) >= 5: 
                         hybrid_words.append(w_solo)
 
 

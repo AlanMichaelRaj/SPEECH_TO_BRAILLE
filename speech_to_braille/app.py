@@ -69,17 +69,10 @@ from models import WhisperModel, Wav2VecModel, Wav2VecRobustModel, DistilWhisper
 # Force reload to clear cache
 @st.cache_resource
 def load_components():
+    # v7: Session State Persistence for UI stability
     return {
-        "Whisper": WhisperModel(),
-        "Wav2Vec (High-Acc)": Wav2VecModel(),
-        "Wav2Vec (Robust)": Wav2VecRobustModel(),
         "Distil-Whisper": DistilWhisperModel(),
-        "Google": GoogleModel(),
-        "HuBERT": HubertModel(),
-        "SpeechT5": SpeechT5Model(),
-        "Vosk": VoskModel(),
-        "Silero": SileroModel(),
-        "Sphinx": CoquiModel(),
+        "Wav2Vec": Wav2VecModel(),
         "braille": BrailleConverter(),
     }
 
@@ -199,25 +192,23 @@ if page == "🏠 Home Page":
 
 elif page == "🤖 Hybrid Model Studio":
     st.title("Hybrid Model Comparison Dashboard")
-    st.markdown("Fuse two ASR models and evaluate across 12 core parameters.")
+    st.markdown("Fuse Distil-Whisper and Wav2Vec models for enhanced accuracy.")
     
-    col_a, col_b, col_strat = st.columns(3)
-    models_list = list(components.keys())[:-1]
+    col_a, col_b = st.columns(2)
+    models_list = ["Distil-Whisper", "Wav2Vec"]
     
     with col_a: model_A_name = st.selectbox("Select Model A", models_list, index=0)
     with col_b: model_B_name = st.selectbox("Select Model B", models_list, index=1)
-    with col_strat: strategy = st.selectbox("Hybrid Strategy", ["Majority Voting", "Confidence Selection", "Rule-Based Fusion", "Sequential Error Correction"])
+    
+    strategy = "Majority Voting" # Updated to follow flowchart logic
     
     st.subheader("Input Audio")
     audio_value = st.audio_input("Record Audio for Evaluation")
     audio_file = st.file_uploader("Or Upload File to Benchmark", type=['wav', 'mp3', 'ogg', 'flac'])
     target_audio = audio_value if audio_value else audio_file
 
-    st.subheader("Reference Text (Ground Truth)")
-    ref_text = st.text_area("Paste the ground-truth transcript here for accurate WER / CER computation. Leave blank to use cross-model consensus.", value="", height=80)
-    
     if target_audio:
-        if st.button("Run Comprehensive Evaluation", use_container_width=True):
+        if st.button("Generate Hybrid Result", use_container_width=True):
             audio_data, sr = read_audio(target_audio)
             if audio_data is not None:
                 with st.spinner("Running models in parallel..."):
@@ -233,45 +224,57 @@ elif page == "🤖 Hybrid Model Studio":
                     out_b = {"text": text_b, "latency": lat_b, "confidence": conf_b, "braille": components["braille"].convert_to_braille(text_b), "load_time": m_B.load_time}
                     
                     hybrid_out = engine.generate_hybrid_output(text_a, conf_a, text_b, conf_b, strategy)
-                    # Inject real pipeline timing: both model inferences + fusion
                     hybrid_out["latency"] = lat_a + lat_b + hybrid_out["latency"]
                     hybrid_out["load_time"] = m_A.load_time + m_B.load_time
-                    metrics = engine.calculate_metrics(out_a, out_b, hybrid_out, ref_text=ref_text if ref_text.strip() else None, audio_duration=audio_duration)
                     
-                st.markdown("---")
-                # 3-Column Results Layout
-                c1, c2, c3 = st.columns(3)
-                
-                def display_card(col, title, out, metric):
-                    with col:
-                        st.markdown(f"### {title}")
-                        st.markdown(f"<div class='metric-container'><b>Text:</b> {out['text']}<br><b>Braille:</b> <span style='font-family: monospace; font-size: 20px;'>{out['braille']}</span></div>", unsafe_allow_html=True)
-                        st.metric("Overall Score", f"{metric['Overall Score']:.1f}/100")
-                        st.metric("Latency", f"{out['latency']:.2f}s")
-                
-                display_card(c1, f"Model A: {model_A_name}", out_a, metrics["Model A"])
-                display_card(c2, f"Model B: {model_B_name}", out_b, metrics["Model B"])
-                display_card(c3, "Hybrid Model 🏆", hybrid_out, metrics["Hybrid"])
-                
-                st.markdown("---")
-                def highlight_best(row):
-                    low_is_better = ['Word Error Rate (WER)', 'Character Error Rate (CER)', 'Processing Time (s)', 'Real-Time Factor', 'CPU Usage (%)', 'Memory Usage (MB)', 'Model Load Time (s)', 'Braille Symbol Error Rate']
-                    if row.name in low_is_better:
-                        is_best = row == row.min()
-                    else:
-                        is_best = row == row.max()
-                    return ['background-color: #1b5e20' if v else '' for v in is_best]
+                    # Store in session state for persistence
+                    st.session_state.hybrid_results = {
+                        "out_a": out_a,
+                        "out_b": out_b,
+                        "hybrid_out": hybrid_out,
+                        "model_A_name": model_A_name,
+                        "model_B_name": model_B_name
+                    }
 
-                df = pd.DataFrame(metrics).T
-                display_df = df.T
-                st.dataframe(display_df.style.apply(highlight_best, axis=1).format("{:.2f}"))
-                
-                # Visualizations
-                v_col1, v_col2 = st.columns(2)
-                with v_col1:
-                    st.plotly_chart(render_radarchart(metrics), use_container_width=True)
-                with v_col2:
-                    st.plotly_chart(px.bar(df, y=['Word Error Rate (WER)', 'Sentence Accuracy', 'Braille Trans. Accuracy'], barmode='group', title="Key Accuracy Comparison"), use_container_width=True)
-                
-                csv = df.to_csv().encode('utf-8')
-                st.download_button("Download Report (CSV)", csv, "evaluation_report.csv", "text/csv")
+        # Persistently display results if they exist in session state
+        if "hybrid_results" in st.session_state:
+            res = st.session_state.hybrid_results
+            out_a, out_b, hybrid_out = res["out_a"], res["out_b"], res["hybrid_out"]
+            
+            st.markdown("---")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                st.markdown(f"### Model A: {res['model_A_name']}")
+                st.markdown(f"<div class='metric-container'><b>Text:</b> {out_a['text']}<br><b>Braille:</b> <span style='font-family: monospace; font-size: 20px;'>{out_a['braille']}</span></div>", unsafe_allow_html=True)
+            with c2:
+                st.markdown(f"### Model B: {res['model_B_name']}")
+                st.markdown(f"<div class='metric-container'><b>Text:</b> {out_b['text']}<br><b>Braille:</b> <span style='font-family: monospace; font-size: 20px;'>{out_b['braille']}</span></div>", unsafe_allow_html=True)
+            with c3:
+                st.markdown("### Hybrid Model 🏆")
+                st.markdown(f"<div class='metric-container' style='border-color: #4facfe;'><b>Text:</b> {hybrid_out['text']}<br><b>Braille:</b> <span style='font-family: monospace; font-size: 20px; color: #4facfe;'>{hybrid_out['braille']}</span></div>", unsafe_allow_html=True)
+
+            st.markdown("---")
+            st.subheader("💾 Export Braille")
+            d_col1, d_col2, d_col3 = st.columns(3)
+            brf_data = components["braille"].to_brf(hybrid_out['braille'])
+            d_col1.download_button("Download .BRF (Digital Braille)", brf_data, "transcript.brf", "text/plain", use_container_width=True)
+            stl_data = components["braille"].to_stl(hybrid_out['braille'])
+            d_col2.download_button("Download .STL (3D Printable)", stl_data, "braille_model.stl", "application/sla", use_container_width=True)
+            report_data = json.dumps(hybrid_out, indent=4)
+            d_col3.download_button("Download JSON Report", report_data, "report.json", "application/json", use_container_width=True)
+
+    st.markdown("---")
+    st.subheader("🔓 Authenticity Check: Braille Decryptor")
+    st.markdown("Paste any Braille sequence below to verify its English translation.")
+    
+    braille_input = st.text_area("Paste Braille Characters here:", height=100, placeholder="e.g. ⠓⠑⠇⠇⠕", key="hybrid_decrypt")
+    
+    if braille_input:
+        if st.button("🔓 Verify & Decrypt", use_container_width=True):
+            decrypted_text = components["braille"].convert_to_text(braille_input)
+            st.markdown(f"""
+            <div class='metric-container' style='background: rgba(79, 172, 254, 0.1); border-color: #4facfe;'>
+                <p style='font-size: 22px; color: #4facfe; margin: 0;'><b>Decrypted Text:</b> {decrypted_text}</p>
+            </div>
+            """, unsafe_allow_html=True)
+
